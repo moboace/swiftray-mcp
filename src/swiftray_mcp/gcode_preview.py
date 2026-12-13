@@ -45,6 +45,7 @@ class GcodeStats:
     high_speed_dots: int = 0
     exceeds_work_area: bool = False
     out_of_bounds_points: int = 0
+    warnings: list[str] = field(default_factory=list)
 
     def update_point(self, x: float, y: float, work_w: float, work_h: float) -> None:
         self.min_x = x if self.min_x is None else min(self.min_x, x)
@@ -72,6 +73,7 @@ class GcodeStats:
             "high_speed_dots": self.high_speed_dots,
             "exceeds_work_area": self.exceeds_work_area,
             "out_of_bounds_points": self.out_of_bounds_points,
+            "warnings": self.warnings,
         }
 
 
@@ -91,11 +93,33 @@ def parse_gcode(
     current_s = 0.0
     seen_modes: set[str] = set()
 
-    # Lazervida high-speed raster state (mirrors preview-generator.h)
+    # Lazervida high-speed raster state (mirrors real firmware behavior:
+    # firmware obeys D0R{L,M,H,U} and ignores ';PIXEL SIZE' comments)
     hs_pixel_size = 0.1
+    hs_d0_code: str | None = None
+    hs_d0_pitch: float | None = None
     hs_armed = False
     hs_bit_count = 0
     hs_words: list[int] = []
+
+    def _handle_pixel_size_comment(comment_text: str) -> None:
+        nonlocal hs_pixel_size
+        m_px = _PIXEL_SIZE_RE.search(comment_text)
+        if not m_px:
+            return
+        val = float(m_px.group(1))
+        if val <= 0:
+            return
+        if hs_d0_pitch is None:
+            hs_pixel_size = val
+        elif abs(val - hs_d0_pitch) / hs_d0_pitch > 0.01:
+            msg = (
+                f"High-speed raster pitch mismatch: D0R{hs_d0_code} uses "
+                f"{hs_d0_pitch:g} mm/dot but ';PIXEL SIZE {val:g}' was emitted; "
+                f"Lazervida firmware follows D0R{hs_d0_code}."
+            )
+            if msg not in stats.warnings:
+                stats.warnings.append(msg)
 
     for raw_line in gcode.splitlines():
         line = raw_line.strip()
@@ -103,21 +127,13 @@ def parse_gcode(
             continue
 
         if line.startswith(";"):
-            m_px = _PIXEL_SIZE_RE.search(line)
-            if m_px:
-                val = float(m_px.group(1))
-                if val > 0:
-                    hs_pixel_size = val
+            _handle_pixel_size_comment(line)
             continue
 
         # Strip inline semicolon comments
         if ";" in line:
             comment_part = line[line.index(";") :]
-            m_px = _PIXEL_SIZE_RE.search(comment_part)
-            if m_px:
-                val = float(m_px.group(1))
-                if val > 0:
-                    hs_pixel_size = val
+            _handle_pixel_size_comment(comment_part)
             line = line[: line.index(";")].strip()
             if not line:
                 continue
@@ -129,7 +145,9 @@ def parse_gcode(
             stats.has_high_speed_raster = True
             code = upper[3:4]
             if code in _D0_RES_MAP:
-                hs_pixel_size = _D0_RES_MAP[code]
+                hs_d0_code = code
+                hs_d0_pitch = _D0_RES_MAP[code]
+                hs_pixel_size = hs_d0_pitch
             continue
         if upper.startswith("D1PC"):
             stats.has_high_speed_raster = True

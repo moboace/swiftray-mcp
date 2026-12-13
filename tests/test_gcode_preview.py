@@ -60,8 +60,35 @@ def test_lazervida_high_speed_d0_d5_raster():
     png_bytes, summary = render_gcode_preview(gcode, 406.0, 406.0, max_size_px=512)
     assert summary["has_high_speed_raster"] is True
     assert summary["high_speed_dots"] == 4
+    assert summary["warnings"] == []
     img = Image.open(io.BytesIO(png_bytes))
     assert img.size == (512, 512)
+
+
+def test_lazervida_d0r_pitch_mismatch_follows_firmware_and_warns():
+    # Regression test: D0RH (0.05 mm/dot) paired with ';PIXEL SIZE 0.0984252'
+    # must follow real firmware D0RH pitch (0.05 mm) and emit a warning.
+    gcode = "\n".join([
+        "G90",
+        "M4S0",
+        "D0RH",
+        ";PIXEL SIZE 0.0984252",
+        "G0 X20.0 Y30.0",
+        "D1PC32",
+        "D2WF0000000",
+        "D3FE",
+        "D4PL",
+        "G1 F9000 X23.2 Y30.0 S350",
+        "D5",
+        "M5",
+    ])
+    segments, stats = parse_gcode(gcode, 406.0, 406.0)
+    assert stats.high_speed_dots == 4
+    # 4 dots at D0RH (0.05 mm/dot) = 0.20 mm, not 4 * 0.0984252 mm
+    assert abs(stats.burn_distance_mm - 0.2) < 1e-4
+    assert len(stats.warnings) == 1
+    assert "D0RH" in stats.warnings[0]
+    assert "0.0984252" in stats.warnings[0]
 
 
 def test_canvas_overlay_blend():
