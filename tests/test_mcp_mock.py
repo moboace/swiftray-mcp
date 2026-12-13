@@ -66,7 +66,7 @@ async def test_all_20_mcp_tools_and_resources_against_mock(tmp_path: Path):
         mcp = create_mcp_server(bridge_client=client)
 
         tools = await mcp.list_tools()
-        assert len(tools) == 20
+        assert len(tools) == 22
         resources = await mcp.list_resources()
         assert len(resources) == 4
 
@@ -133,11 +133,18 @@ async def test_all_20_mcp_tools_and_resources_against_mock(tmp_path: Path):
         gstats = json.loads(gprev_content[1].text)
         assert gstats["burn_segments"] > 0
 
-        # 8. Delete & undo/redo
+        # 8. Delete, undo/redo, and save/open .bb project
         state_before = await _call_json(mcp, "get_canvas_state", {})
         await _call_json(mcp, "delete_shapes", {"shape_ids": [rect_id]})
         undo_res = await _call_json(mcp, "undo_redo", {"action": "undo", "steps": 1})
         assert undo_res["total_shapes"] == state_before["total_shapes"]
+
+        bb_path = tmp_path / "mock_scene.bb"
+        saved = await _call_json(mcp, "save_project", {"output_path": str(bb_path)})
+        assert bb_path.exists()
+        assert saved["total_shapes"] == state_before["total_shapes"]
+        opened = await _call_json(mcp, "open_project", {"file_path": str(bb_path)})
+        assert opened["total_shapes"] == state_before["total_shapes"]
 
         # 9. Resources
         state_res = await mcp.read_resource("swiftray://canvas/state")

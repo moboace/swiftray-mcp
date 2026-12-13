@@ -11,6 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -563,6 +564,69 @@ class MockSwiftrayState:
             if params.get("return_content"):
                 res["gcode"] = gcode
             return res, None
+
+        if method == "document.save":
+            out_path = str(params.get("output_path", "")).strip()
+            if not out_path.lower().endswith(".bb"):
+                return None, (-32602, "output_path must end with .bb")
+            snapshot = {
+                "layers": [self._layer_json(l, True) for l in self.layers],
+                "active_layer_id": self.active_layer_id,
+                "dpi": self.dpi,
+            }
+            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_path).write_text(json.dumps(snapshot), encoding="utf-8")
+            return {
+                "output_path": out_path,
+                "size_bytes": Path(out_path).stat().st_size,
+                "layer_count": len(self.layers),
+                "total_shapes": len(self.shapes),
+            }, None
+
+        if method == "document.open":
+            in_path = str(params.get("file_path", "")).strip()
+            if not in_path.lower().endswith(".bb") or not Path(in_path).exists():
+                return None, (-32602, "file_path must point to an existing .bb file")
+            snapshot = json.loads(Path(in_path).read_text(encoding="utf-8"))
+            self.layers = []
+            self.shapes = {}
+            for ldata in snapshot.get("layers", []):
+                ml = MockLayer(
+                    layer_id=ldata["layer_id"],
+                    name=ldata["name"],
+                    color=ldata["color"],
+                    layer_type=ldata["type"],
+                    power=ldata["power"],
+                    speed=ldata["speed"],
+                    repeat=ldata["repeat"],
+                    visible=ldata["visible"],
+                    locked=ldata["locked"],
+                    fill_interval=ldata["fill_interval"],
+                    fill_angle=ldata["fill_angle"],
+                )
+                self.layers.append(ml)
+                for sdata in ldata.get("shapes", []):
+                    bb = sdata["bbox_mm"]
+                    ms = MockShape(
+                        shape_id=sdata["shape_id"],
+                        shape_type=sdata["type"],
+                        layer_id=ml.layer_id,
+                        x_mm=bb["x"],
+                        y_mm=bb["y"],
+                        width_mm=bb["width"],
+                        height_mm=bb["height"],
+                        text=sdata.get("text", ""),
+                    )
+                    self.shapes[ms.shape_id] = ms
+            self.active_layer_id = snapshot.get("active_layer_id", self.layers[0].layer_id if self.layers else "")
+            self.dpi = float(snapshot.get("dpi", self.dpi))
+            return {
+                "file_path": in_path,
+                "layer_count": len(self.layers),
+                "total_shapes": len(self.shapes),
+                "width_mm": self.width_mm,
+                "height_mm": self.height_mm,
+            }, None
 
         return None, (-32601, f"Method not found or disabled in Phase 1: {method}")
 

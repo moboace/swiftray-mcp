@@ -510,3 +510,16 @@ async def test_e2e_full_rpc_coverage_and_guards(swiftray_daemon, tmp_path: Path)
 
     res_png = await mcp.read_resource("swiftray://canvas/preview.png")
     assert len(res_png[0].content) > 500
+
+    # 8. Real .bb project save + round-trip open
+    bb_file = tmp_path / "e2e_roundtrip.bb"
+    before_bb = await _call_json(mcp, "get_canvas_state", {})
+    saved_bb = await _call_json(mcp, "save_project", {"output_path": str(bb_file)})
+    assert bb_file.exists()
+    assert saved_bb["size_bytes"] > 100
+    assert saved_bb["total_shapes"] == before_bb["total_shapes"]
+
+    await _call_json(mcp, "delete_shapes", {"clear_all": True})
+    opened_bb = await _call_json(mcp, "open_project", {"file_path": str(bb_file)})
+    assert opened_bb["total_shapes"] == before_bb["total_shapes"]
+    assert opened_bb["layer_count"] == len(before_bb["layers"])

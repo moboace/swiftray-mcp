@@ -466,6 +466,16 @@ def create_mcp_server(
             "layer_count": len(state.get("layers", [])),
         }
 
+    @mcp.tool()
+    async def save_project(output_path: str) -> dict[str, Any]:
+        """Save the active Swiftray document (layers, shapes, parameters, bitmaps) as a native .bb file."""
+        return await client.call("document.save", {"output_path": output_path})
+
+    @mcp.tool()
+    async def open_project(file_path: str) -> dict[str, Any]:
+        """Load a native Swiftray .bb scene file onto the canvas."""
+        return await client.call("document.open", {"file_path": file_path})
+
     return mcp
 
 
