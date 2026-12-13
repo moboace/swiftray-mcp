@@ -15,8 +15,12 @@ from PIL import Image, ImageDraw
 from swiftray_mcp.bridge_client import BridgeError, SwiftrayBridgeClient
 from swiftray_mcp.server import create_mcp_server
 
-SWIFTRAY_BIN = Path("/home/mobo/.gemini/antigravity/scratch/swiftray-mcp/swiftray/build/Swiftray")
-SCRATCH_DIR = Path("/home/mobo/.gemini/antigravity/brain/e6c22784-45ab-4b3c-8565-9d57d03ac275/scratch")
+_REPO_PARENT = Path(__file__).resolve().parents[2]
+SWIFTRAY_BIN = Path(
+    os.environ.get("SWIFTRAY_BIN")
+    or (_REPO_PARENT / "swiftray" / "build" / "Swiftray")
+)
+_PREVIEW_DIR_ENV = os.environ.get("SWIFTRAY_E2E_PREVIEW_DIR")
 
 
 def _free_port() -> int:
@@ -199,8 +203,9 @@ async def test_e2e_real_swiftray_binary(swiftray_daemon, tmp_path: Path):
     assert prev_content[0].type == "image"
     assert len(prev_content[0].data) > 500
 
-    SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
-    (SCRATCH_DIR / "canvas_preview.png").write_bytes(base64.b64decode(prev_content[0].data))
+    preview_dir = Path(_PREVIEW_DIR_ENV) if _PREVIEW_DIR_ENV else tmp_path
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    (preview_dir / "canvas_preview.png").write_bytes(base64.b64decode(prev_content[0].data))
 
     # 6. Bounds check & real ToolpathExporter G-code export (no modal dialogs!)
     bounds = await _call_json(mcp, "check_workspace_bounds", {})
@@ -226,7 +231,7 @@ async def test_e2e_real_swiftray_binary(swiftray_daemon, tmp_path: Path):
     assert not gprev_res.is_error
     gprev_content = gprev_res.content
     assert gprev_content[0].type == "image"
-    (SCRATCH_DIR / "gcode_preview.png").write_bytes(base64.b64decode(gprev_content[0].data))
+    (preview_dir / "gcode_preview.png").write_bytes(base64.b64decode(gprev_content[0].data))
     gstats = json.loads(gprev_content[1].text)
     assert gstats["burn_segments"] > 0
     assert gstats["burn_distance_mm"] > 10.0
@@ -242,7 +247,7 @@ async def test_e2e_real_swiftray_binary(swiftray_daemon, tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_e2e_multilayer_engrave_score_cut(swiftray_daemon):
+async def test_e2e_multilayer_engrave_score_cut(swiftray_daemon, tmp_path: Path):
     """Multi-layer workflow: Fill Engrave -> Line Score -> Outer Cut (executed last)."""
     base_url, token = swiftray_daemon
     client = SwiftrayBridgeClient(base_url, token)
@@ -372,15 +377,16 @@ async def test_e2e_multilayer_engrave_score_cut(swiftray_daemon):
     # Save visual snapshots for verification
     prev_res = await mcp.call_tool("get_canvas_preview", {"include_grid": True, "max_size_px": 640})
     assert not prev_res.is_error
-    SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
-    (SCRATCH_DIR / "multilayer_canvas.png").write_bytes(base64.b64decode(prev_res.content[0].data))
+    preview_dir = Path(_PREVIEW_DIR_ENV) if _PREVIEW_DIR_ENV else tmp_path
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    (preview_dir / "multilayer_canvas.png").write_bytes(base64.b64decode(prev_res.content[0].data))
 
     gprev_res = await mcp.call_tool(
         "preview_gcode",
         {"gcode": gcode, "overlay_canvas_preview": True, "max_size_px": 640},
     )
     assert not gprev_res.is_error
-    (SCRATCH_DIR / "multilayer_gcode.png").write_bytes(base64.b64decode(gprev_res.content[0].data))
+    (preview_dir / "multilayer_gcode.png").write_bytes(base64.b64decode(gprev_res.content[0].data))
     gstats = json.loads(gprev_res.content[1].text)
     assert gstats["burn_segments"] > 20
     assert gstats["exceeds_work_area"] is False
